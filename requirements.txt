@@ -1,9 +1,25 @@
+# Core async DB drivers
 motor==3.5.1
 pymongo==4.8.0
 dnspython==2.6.1
+
+# Environment & config
 python-dotenv==1.0.1
+
+# LLM
 groq==0.11.0
+
+# RAG
 scikit-learn==1.5.1
 numpy==1.26.4
+
+# Data validation
 pydantic==2.8.2
+
+# Auth
 bcrypt==4.2.1
+
+# ── FastAPI layer (new) ────────────────────────────────────────────────────────
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-jose[cryptography]==3.3.0
