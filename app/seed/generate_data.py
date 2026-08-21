@@ -96,6 +96,8 @@ def generate_doctors(orgs, n=15):
                 "organization_name": org["name"],
                 "department": dept,
                 "appointment_duration_minutes": 30,
+                "rating": round(random.uniform(3.5, 5.0), 1),
+                "total_ratings": random.randint(10, 120),
             })
             i += 1
 
@@ -112,6 +114,8 @@ def generate_doctors(orgs, n=15):
             "organization_name": org["name"],
             "department": dept,
             "appointment_duration_minutes": 30,
+            "rating": round(random.uniform(3.5, 5.0), 1),
+            "total_ratings": random.randint(10, 120),
         })
         i += 1
     return doctors
@@ -180,6 +184,7 @@ def generate_appointments(orgs, doctors, patients, n=45):
             "appointment_id": f"APT-{i:04d}" if status != "available" else None,
             "doctor_id": doctor["doctor_id"],
             "doctor_name": doctor["name"],
+            "doctor_rating": doctor.get("rating", 4.0),
             "organization_id": org["organization_id"],
             "organization_name": org["name"],
             "department": doctor["department"],
@@ -258,6 +263,7 @@ def _ensure_available_slots(orgs, doctors, appointments, department, min_count=3
             "appointment_id": None,
             "doctor_id": doctor["doctor_id"],
             "doctor_name": doctor["name"],
+            "doctor_rating": doctor.get("rating", 4.0),
             "organization_id": org["organization_id"],
             "organization_name": org["name"],
             "department": department,

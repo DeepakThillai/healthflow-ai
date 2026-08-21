@@ -15,6 +15,7 @@ import {
   SectionHeading,
   StatusPill,
 } from '@/components/healthflow-ui';
+import { StarDisplay } from '@/components/ui/star-rating';
 import { patientApi, type AgentResponse, type Appointment } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
@@ -236,19 +237,29 @@ export default function PatientHome() {
               )}
 
               <div className="space-y-2">
-                {agentSlots.map((slot) => (
+                {agentSlots.map((slot, idx) => (
                   <div
                     key={slot.slot_id}
                     className="flex items-center justify-between gap-3 rounded-xl border border-[hsl(var(--border))] px-4 py-3"
                     data-testid={`agent-slot-${slot.slot_id}`}
                   >
-                    <div>
-                      <p className="text-xs font-bold">
-                        {slot.department} — {slot.doctor_name}
-                      </p>
-                      <p className="mt-0.5 font-mono-ui text-[10px] text-[hsl(var(--muted-foreground))]">
-                        {slot.date} · {slot.time} · {slot.organization_name}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[10px] font-bold text-[hsl(var(--muted-foreground))]">
+                          #{idx + 1}
+                        </span>
+                        <p className="text-xs font-bold">
+                          {slot.department} — {slot.doctor_name}
+                        </p>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                        <p className="font-mono-ui text-[10px] text-[hsl(var(--muted-foreground))]">
+                          {slot.date} · {slot.time} · {slot.organization_name}
+                        </p>
+                        {slot.doctor_rating && (
+                          <StarDisplay rating={slot.doctor_rating} size={11} showNumber />
+                        )}
+                      </div>
                     </div>
                     <button
                       type="button"

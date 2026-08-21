@@ -13,10 +13,79 @@ import {
   SectionHeading,
   StatusPill,
 } from '@/components/healthflow-ui';
+import { StarDisplay, StarPicker } from '@/components/ui/star-rating';
 import { patientApi, type Appointment } from '@/lib/api';
 
 type Filter = 'all' | 'confirmed' | 'completed';
 
+// ─── Inline rating widget shown on completed, unrated appointments ─────────────
+function RatingWidget({ appt }: { appt: Appointment }) {
+  const queryClient = useQueryClient();
+  const [picked, setPicked] = useState<number | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+
+  const rateMut = useMutation({
+    mutationFn: (rating: number) => patientApi.rateAppointment(appt.slot_id, rating),
+    onSuccess: (data) => {
+      setSubmitted(true);
+      // Optimistically update this appointment's patient_rating so the widget
+      // switches to display mode without waiting for a refetch.
+      queryClient.setQueryData<Appointment[]>(['patient-appointments'], (prev) =>
+        prev?.map((a) =>
+          a.slot_id === appt.slot_id ? { ...a, patient_rating: data.patient_rating } : a,
+        ) ?? [],
+      );
+    },
+  });
+
+  // Already rated — show submitted stars
+  if (appt.patient_rating != null || submitted) {
+    const displayRating = submitted ? (picked ?? appt.patient_rating) : appt.patient_rating;
+    return (
+      <div className="mt-3 flex items-center gap-2 border-t border-[hsl(var(--border))] pt-3">
+        <Check size={13} className="shrink-0 text-[hsl(164_47%_30%)]" />
+        <span className="text-xs text-[hsl(var(--muted-foreground))]">Your rating:</span>
+        <StarDisplay rating={displayRating} size={13} showNumber={false} />
+        <span className="font-mono-ui text-[10px] font-bold text-[hsl(164_47%_30%)]">
+          {displayRating}/5
+        </span>
+      </div>
+    );
+  }
+
+  // Not yet rated — show picker
+  return (
+    <div className="mt-3 border-t border-[hsl(var(--border))] pt-3">
+      <p className="mb-2 text-[11px] font-semibold text-[hsl(var(--muted-foreground))]">
+        How was your visit? Rate {appt.doctor_name}
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <StarPicker
+          value={picked}
+          onChange={setPicked}
+          disabled={rateMut.isPending}
+          size={20}
+        />
+        <button
+          type="button"
+          disabled={!picked || rateMut.isPending}
+          onClick={() => picked && rateMut.mutate(picked)}
+          data-testid={`button-submit-rating-${appt.slot_id}`}
+          className="focus-ring inline-flex items-center gap-1.5 rounded-lg bg-[hsl(var(--foreground))] px-3 py-1.5 text-[11px] font-bold text-[hsl(var(--background))] disabled:opacity-45"
+        >
+          {rateMut.isPending ? 'Saving…' : 'Submit rating'}
+        </button>
+        {rateMut.isError && (
+          <span className="text-[10px] text-[hsl(var(--destructive))]">
+            {rateMut.error instanceof Error ? rateMut.error.message : 'Could not save.'}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
 export default function PatientAppointments() {
   const queryClient = useQueryClient();
 
@@ -74,6 +143,9 @@ export default function PatientAppointments() {
   const all = appointmentsQ.data ?? [];
   const confirmedCount = all.filter((a) => a.status === 'confirmed').length;
   const completedCount = all.filter((a) => a.status === 'completed').length;
+  const unratedCount = all.filter(
+    (a) => a.status === 'completed' && a.patient_rating == null,
+  ).length;
 
   const filters: { key: Filter; label: string; count: number }[] = [
     { key: 'all', label: 'All', count: all.length },
@@ -86,7 +158,7 @@ export default function PatientAppointments() {
       <PageIntro
         eyebrow="Your care · scheduling"
         title="Your booked appointments."
-        detail="Confirmed and completed visits. To find a new slot, use the Care Agent on your overview."
+        detail="Confirmed and completed visits. Rate your experience once a visit is done."
         action={
           <Link
             href="/patient"
@@ -97,6 +169,24 @@ export default function PatientAppointments() {
           </Link>
         }
       />
+
+      {/* Pending-rating nudge */}
+      {unratedCount > 0 && filter !== 'confirmed' && (
+        <div className="animate-rise flex items-center gap-3 rounded-2xl border border-[hsl(28_76%_60%/.3)] bg-[hsl(28_76%_60%/.08)] px-5 py-4">
+          <span className="text-lg">⭐</span>
+          <p className="text-xs font-semibold text-[hsl(28_60%_32%)]">
+            You have{' '}
+            <button
+              type="button"
+              onClick={() => setFilter('completed')}
+              className="font-bold underline hover:no-underline"
+            >
+              {unratedCount} completed visit{unratedCount !== 1 ? 's' : ''}
+            </button>{' '}
+            waiting for a rating. Your feedback improves recommendations for everyone.
+          </p>
+        </div>
+      )}
 
       {/* Success banner */}
       {bookedId && (
@@ -142,7 +232,7 @@ export default function PatientAppointments() {
         </div>
       )}
 
-      {/* Confirm panel — shown when patient clicks "Book" from the agent slots */}
+      {/* Booking confirm panel — only used if booking from this page directly */}
       {selected && (
         <section
           className="animate-rise relative overflow-hidden rounded-2xl bg-[hsl(var(--primary))] p-6 text-[hsl(var(--primary-foreground))] sm:p-7"
@@ -185,11 +275,7 @@ export default function PatientAppointments() {
 
       <section className="surface rounded-2xl p-5 sm:p-7" data-testid="section-appointment-list">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <SectionHeading
-            eyebrow="Your visits"
-            title="Appointment history"
-          />
-          {/* Filter tabs — only confirmed / completed, no "available" */}
+          <SectionHeading eyebrow="Your visits" title="Appointment history" />
           <div
             className="flex gap-1 rounded-xl bg-[hsl(var(--muted))] p-1"
             role="tablist"
@@ -209,11 +295,13 @@ export default function PatientAppointments() {
               >
                 {label}
                 {count > 0 && (
-                  <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
-                    filter === key
-                      ? 'bg-[hsl(var(--primary)/.15)] text-[hsl(var(--primary))]'
-                      : 'bg-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]'
-                  }`}>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                      filter === key
+                        ? 'bg-[hsl(var(--primary)/.15)] text-[hsl(var(--primary))]'
+                        : 'bg-[hsl(var(--border))] text-[hsl(var(--muted-foreground))]'
+                    }`}
+                  >
                     {count}
                   </span>
                 )}
@@ -241,39 +329,74 @@ export default function PatientAppointments() {
           </div>
         ) : (
           <div className="mt-6 space-y-3">
-            {appointments.map((appt, index) => (
-              <div
-                key={appt.slot_id}
-                className="animate-rise flex flex-col gap-4 rounded-xl border border-[hsl(var(--border))] p-4 transition hover:border-[hsl(var(--primary)/.35)] sm:flex-row sm:items-center sm:justify-between"
-                style={{ animationDelay: `${index * 40}ms` }}
-                data-testid={`row-appointment-${appt.slot_id}`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-[hsl(var(--muted))] text-[hsl(var(--primary))]">
-                    <CalendarDays size={18} />
+            {appointments.map((appt, index) => {
+              const isCompleted = appt.status === 'completed';
+              const needsRating = isCompleted && appt.patient_rating == null;
+
+              return (
+                <div
+                  key={appt.slot_id}
+                  className={`animate-rise rounded-xl border p-4 transition ${
+                    needsRating
+                      ? 'border-[hsl(28_76%_60%/.35)] hover:border-[hsl(28_76%_60%/.6)]'
+                      : 'border-[hsl(var(--border))] hover:border-[hsl(var(--primary)/.35)]'
+                  }`}
+                  style={{ animationDelay: `${index * 40}ms` }}
+                  data-testid={`row-appointment-${appt.slot_id}`}
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`grid size-11 shrink-0 place-items-center rounded-xl ${
+                          isCompleted
+                            ? 'bg-[hsl(164_47%_38%/.12)] text-[hsl(164_47%_30%)]'
+                            : 'bg-[hsl(var(--muted))] text-[hsl(var(--primary))]'
+                        }`}
+                      >
+                        <CalendarDays size={18} />
+                      </div>
+                      <div>
+                        <p className="font-bold">{appt.department}</p>
+                        <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+                          {appt.doctor_name} · {appt.organization_name}
+                        </p>
+                        {/* Doctor's rating at time of booking */}
+                        {appt.doctor_rating && (
+                          <StarDisplay
+                            rating={appt.doctor_rating}
+                            size={11}
+                            showNumber
+                            className="mt-1"
+                          />
+                        )}
+                        <p className="mt-1.5 font-mono-ui text-[10px] tracking-[.02em] text-[hsl(var(--foreground)/.7)]">
+                          {appt.date}{' '}
+                          <span className="text-[hsl(var(--muted-foreground))]">at</span>{' '}
+                          {appt.time}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 sm:justify-end sm:pt-0.5">
+                      <StatusPill status={appt.status} />
+                      {appt.appointment_id && (
+                        <span className="hidden font-mono-ui text-[9px] uppercase tracking-[.08em] text-[hsl(var(--muted-foreground))] sm:block">
+                          {appt.appointment_id}
+                        </span>
+                      )}
+                      {needsRating && (
+                        <span className="rounded-full bg-[hsl(28_76%_60%/.2)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-[.06em] text-[hsl(28_60%_32%)]">
+                          Rate now
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div>
-                    <p className="font-bold">{appt.department}</p>
-                    <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
-                      {appt.doctor_name} · {appt.organization_name}
-                    </p>
-                    <p className="mt-2 font-mono-ui text-[10px] tracking-[.02em] text-[hsl(var(--foreground)/.7)]">
-                      {appt.date}{' '}
-                      <span className="text-[hsl(var(--muted-foreground))]">at</span>{' '}
-                      {appt.time}
-                    </p>
-                  </div>
+
+                  {/* Rating widget — only on completed appointments */}
+                  {isCompleted && <RatingWidget appt={appt} />}
                 </div>
-                <div className="flex items-center justify-between gap-4 sm:justify-end">
-                  <StatusPill status={appt.status} />
-                  {appt.appointment_id && (
-                    <span className="font-mono-ui text-[9px] uppercase tracking-[.08em] text-[hsl(var(--muted-foreground))]">
-                      {appt.appointment_id}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

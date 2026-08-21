@@ -1,13 +1,14 @@
 """
 Patient-facing endpoints.  All routes require a valid patient Bearer token.
 
-POST /patient/request          — run the full agent pipeline
-POST /patient/book/{slot_id}   — explicitly confirm/book a slot
-POST /patient/refer            — create a referral directly
-GET  /patient/appointments     — list own appointments
-GET  /patient/followups        — list own follow-ups
-GET  /patient/referrals        — list own referrals
-GET  /patient/profile          — own patient record
+POST /patient/request                   — run the full agent pipeline
+POST /patient/book/{slot_id}            — explicitly confirm/book a slot
+POST /patient/refer                     — create a referral directly
+POST /patient/appointments/{slot_id}/rate — rate a completed appointment (1-5 stars)
+GET  /patient/appointments              — list own appointments
+GET  /patient/followups                 — list own follow-ups
+GET  /patient/referrals                 — list own referrals
+GET  /patient/profile                   — own patient record
 """
 from __future__ import annotations
 
@@ -38,6 +39,10 @@ class BookSlotRequest(BaseModel):
 class CreateReferralRequest(BaseModel):
     department: str = Field(..., min_length=2)
     reason: str = Field(..., min_length=5, max_length=1000)
+
+
+class RateAppointmentRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=5, description="Star rating 1–5")
 
 
 # ── helper ─────────────────────────────────────────────────────────────────────
@@ -207,3 +212,85 @@ async def get_profile(
             detail=f"Patient record for {patient_id} not found.",
         )
     return patient
+
+
+@router.post(
+    "/appointments/{slot_id}/rate",
+    summary="Rate a completed appointment (1–5 stars)",
+)
+async def rate_appointment(
+    slot_id: str,
+    body: RateAppointmentRequest,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """
+    Lets a patient submit a 1–5 star rating for a completed appointment.
+
+    Rules:
+    - Appointment must be 'completed' (ops must mark it done first).
+    - Appointment must belong to this patient.
+    - Each appointment can only be rated once (patient_rating field must be absent/null).
+
+    Effect:
+    - Stores patient_rating on the appointment document.
+    - Updates the doctor's running average rating using Bayesian incremental average:
+        new_avg = (old_avg * old_count + new_rating) / (old_count + 1)
+    """
+    patient_id = user["patient_id"]
+
+    appt = await db.appointments.find_one({"slot_id": slot_id}, {"_id": 0})
+    if not appt:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Appointment '{slot_id}' not found.",
+        )
+    if appt.get("patient_id") != patient_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This appointment does not belong to you.",
+        )
+    if appt.get("status") != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You can only rate completed appointments.",
+        )
+    if appt.get("patient_rating") is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You have already rated this appointment.",
+        )
+
+    # 1. Store rating on the appointment
+    await db.appointments.update_one(
+        {"slot_id": slot_id},
+        {"$set": {"patient_rating": body.rating}},
+    )
+
+    # 2. Update the doctor's running average
+    doctor_id = appt.get("doctor_id")
+    if doctor_id:
+        doctor = await db.doctors.find_one({"doctor_id": doctor_id})
+        if doctor:
+            old_avg = doctor.get("rating") or 4.0
+            old_count = doctor.get("total_ratings") or 0
+            new_count = old_count + 1
+            new_avg = round((old_avg * old_count + body.rating) / new_count, 2)
+            await db.doctors.update_one(
+                {"doctor_id": doctor_id},
+                {"$set": {"rating": new_avg, "total_ratings": new_count}},
+            )
+        else:
+            new_avg = float(body.rating)
+            new_count = 1
+    else:
+        new_avg = float(body.rating)
+        new_count = 1
+
+    return {
+        "success": True,
+        "slot_id": slot_id,
+        "patient_rating": body.rating,
+        "doctor_new_rating": new_avg,
+        "doctor_total_ratings": new_count,
+    }
