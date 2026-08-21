@@ -8,7 +8,7 @@ The full 40-endpoint FastAPI layer from the spec is a thin wrapper you can
 add later around `app/agents/orchestrator.py` without changing any of
 this logic.
 
-## What's actually wired up
+## What's actually wired up :
 
 - **MongoDB Atlas connection** — auto-connects on startup (`app/config/database.py`), both sync (seeding) and async/motor (runtime).
 - **Synthetic data generation + auto-seed** — `app/seed/generate_data.py` builds 5 orgs, 15 doctors, 8 services, 30 patients, 45 appointments, 20 referrals, 14 follow-ups. `cli.py` auto-seeds on first run if the DB is empty.
